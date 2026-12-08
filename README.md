@@ -304,10 +304,37 @@ The project includes lineage extractors in `datahub_client.column_lineage` for s
 
 ```python
 from datahub_client.column_lineage import (
+    build_sql_column_lineage,
     build_spark_column_lineage,
     build_polars_column_lineage,
 )
 ```
+
+### SQL
+
+`build_sql_column_lineage(sql, schema=None, dialect=None)` extracts output-column to source-column mappings from a SQL query. It uses SQLGlot to parse the query, so the SQL dialect can be specified when the query uses dialect-specific syntax. The optional `schema` argument supplies table schemas to the parser when needed to resolve column references.
+
+```python
+from datahub_client.column_lineage import build_sql_column_lineage
+
+sql = """
+SELECT
+    c.customer_id,
+    COUNT(o.order_id) AS order_count,
+    SUM(o.amount) AS total_spend
+FROM customers AS c
+LEFT JOIN orders AS o
+    ON c.customer_id = o.customer_id
+GROUP BY c.customer_id
+"""
+
+lineage = build_sql_column_lineage(
+    sql,
+    dialect="postgres",
+)
+```
+
+The result maps each selected output column to the source-column references identified in the query. Use the dialect name supported by SQLGlot for the SQL engine in use (for example, `postgres`, `spark`, or `snowflake`). If the query contains ambiguous or otherwise unresolved references, provide the relevant schema where supported rather than assuming a source mapping.
 
 ### Spark
 
@@ -327,7 +354,7 @@ lineage = build_polars_column_lineage(result_lf)
 
 ### Passing lineage to the client
 
-Both extractors return a mapping suitable for the `column_lineage` field of an output metadata item:
+All three extractors return a mapping suitable for the `column_lineage` field of an output metadata item:
 
 ```python
 outputs_metadata = [
@@ -385,6 +412,35 @@ finally:
 ```
 
 In production code, decide explicitly whether a metadata-registration failure should fail the business job. Use `raise_on_error=True` when metadata publication is mandatory; otherwise keep it non-blocking and rely on logs/monitoring.
+
+### SQL transformations
+
+For SQL-based transformations, extract lineage from the statement that produces the output dataset and pass the result to `register_pipeline_run()` (or `register_dashboard_operation()` when the operation belongs to an application activity):
+
+```python
+from datahub_client.column_lineage import build_sql_column_lineage
+
+sql = "SELECT customer_id, SUM(amount) AS total_spend FROM orders GROUP BY customer_id"
+lineage = build_sql_column_lineage(sql, dialect="postgres")
+
+client.register_pipeline_run(
+    dag_id="customer_metrics",
+    task_id="aggregate_customer_metrics",
+    flow_name="customer_analytics",
+    airflow_run_id=run_id,
+    execution_ts=str(execution_ts_ms),
+    inputs=["raw/orders"],
+    outputs_metadata=[
+        {
+            "path": "analytics/customer_metrics",
+            "column_lineage": lineage,
+        }
+    ],
+    status="SUCCESS",
+)
+```
+
+The extractor analyzes SQL text; it does not execute the statement or register metadata by itself. Use the same logical dataset identifiers in `inputs` and `outputs_metadata` that the application uses elsewhere.
 
 ### Spark jobs
 
