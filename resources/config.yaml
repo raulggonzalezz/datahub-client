@@ -1,0 +1,11 @@
+  datahub:
+    url: ${DATAHUB_URL}
+    token: ${DATAHUB_TOKEN}
+    # default values for urn building.
+    urn:
+      dataflow_orchestrator: airflow
+      dataflow_id: default-flow
+      dataflow_description: "Default dataflow."
+      dataset_platform: lakehouse
+      dashboard_platform: web-app
+      dataflow_cluster: DEV
